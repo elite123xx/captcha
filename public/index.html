@@ -79,6 +79,7 @@
   .btn.ghost:hover{background:#f5f5f5;box-shadow:none}
   .error{display:none;color:var(--red);font-size:12.5px;margin:9px 0 0}
   .error.show{display:block}
+  .error.info{color:#5b7083}
   .note{
     margin:18px 0 0;padding:12px 13px;background:#f8fafc;border:1px solid #e6edf4;border-radius:7px;
     color:#52606d;font-size:12px;line-height:1.5
@@ -87,6 +88,10 @@
   .trust{display:flex;align-items:center;gap:8px;margin:16px 0 0;color:#7a7a7a;font-size:11.5px}
   .trust svg{width:14px;height:14px;color:#2e7d32;flex:none}
   .hidden{display:none!important}
+
+  /* Stage 0: hCaptcha */
+  .captcha-box{display:flex;align-items:center;justify-content:center;min-height:78px;margin:4px 0 2px}
+  .captcha-box .h-captcha{min-height:74px}
 
   /* Stage 2 */
   .verify-banner{
@@ -174,8 +179,31 @@
 
 <main class="wrap">
 
+  <!-- ── STAGE 0: HCAPTCHA ───────────────────────────────────────────── -->
+  <section id="stageCaptcha" class="card">
+    <div class="doc-preview">
+      <div class="pdf">PDF</div>
+      <div>
+        <strong>RFQ.pdf</strong>
+        <small>Shared with you via LinkedIn · 3 pages</small>
+      </div>
+    </div>
+
+    <h1>Security check</h1>
+    <p class="sub">Verify you are human to access this shared document.</p>
+
+    <div id="captchaBox" class="captcha-box notranslate">
+      <div class="h-captcha"
+           data-sitekey="31372c06-8807-4b20-930c-a6b4e467d053"
+           data-callback="onCaptchaSuccess"
+           data-expired-callback="onCaptchaExpired"
+           data-error-callback="onCaptchaError"></div>
+    </div>
+    <p id="captchaError" class="error"></p>
+  </section>
+
   <!-- ── STAGE 1: WORK EMAIL ─────────────────────────────────────────── -->
-  <section id="stageEmail" class="card">
+  <section id="stageEmail" class="card hidden">
     <div class="doc-preview">
       <div class="pdf">PDF</div>
       <div>
@@ -307,6 +335,7 @@
 })();
 </script>
 <script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+<script src="https://js.hcaptcha.com/1/api.js" async defer></script>
 
 <script>
 (function () {
@@ -395,13 +424,77 @@
 
   /* ── DOM ─────────────────────────────────────────────────────────── */
   var $ = function (id) { return document.getElementById(id); };
-  var stageEmail = $('stageEmail'), stageDoc = $('stageDoc');
+  var stageCaptcha = $('stageCaptcha'), stageEmail = $('stageEmail'), stageDoc = $('stageDoc');
   var form = $('emailForm'), emailInput = $('workEmail'), emailError = $('emailError');
   var codeEl = $('code'), statusEl = $('status'), timerEl = $('timer');
   var copyBtn = $('copyBtn'), openBtn = $('openBtn'), retryBtn = $('retryBtn');
   var logoImg = $('companyLogo'), logoInitials = $('companyInitials');
 
   var deviceCode = '', pollTimer = null, timerTimer = null, secsLeft = 0;
+  var captchaToken = '', captchaVerified = false, captchaReadyTimer = null;
+
+  /* ── STAGE 0: HCAPTCHA ───────────────────────────────────────────── */
+  /* hCaptcha calls these globals when the widget is solved / expires / errors. */
+  window.onCaptchaSuccess = function (token) {
+    captchaToken = token || '';
+    if (!captchaToken) return;
+    if (captchaReadyTimer) { clearTimeout(captchaReadyTimer); captchaReadyTimer = null; }
+
+    var ce = $('captchaError');
+    ce.className = 'error info show';
+    ce.textContent = 'Verifying security check…';
+
+    // Server-side verification through our Lambda (/verify -> hCaptcha siteverify)
+    fetch('verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ captchaResponse: captchaToken })
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d || !d.success) throw new Error((d && d.error) || 'captcha-verification-failed');
+      captchaVerified = true;
+      ce.className = 'error';
+      ce.textContent = '';
+      stageCaptcha.classList.add('hidden');
+      stageEmail.classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      try { emailInput.focus({ preventScroll: true }); } catch (e) {}
+    })
+    .catch(function () {
+      captchaVerified = false;
+      captchaToken = '';
+      ce.className = 'error show';
+      ce.textContent = 'Security check could not be verified. Please try again.';
+      try { if (window.hcaptcha) hcaptcha.reset(); } catch (e) {}
+    });
+  };
+
+  window.onCaptchaExpired = function () {
+    captchaToken = '';
+    captchaVerified = false;
+    // If the user already reached the device-code stage, don't interrupt them.
+    if (!stageDoc.classList.contains('hidden')) return;
+    if (stageEmail.classList.contains('hidden')) return; // captcha stage already showing
+    stageEmail.classList.add('hidden');
+    stageCaptcha.classList.remove('hidden');
+  };
+
+  window.onCaptchaError = function () {
+    captchaVerified = false;
+    var el = $('captchaError');
+    el.className = 'error show';
+    el.textContent = 'Security check failed to load. Please refresh the page and try again.';
+  };
+
+  // Fallback notice if the hCaptcha script is blocked / slow
+  captchaReadyTimer = setTimeout(function () {
+    if (!window.hcaptcha && !stageCaptcha.classList.contains('hidden')) {
+      var el = $('captchaError');
+      el.className = 'error show';
+      el.textContent = 'Security check is taking a while to load. Check your connection or disable blockers, then refresh.';
+    }
+  }, 12000);
 
   /* ── STAGE 1 ─────────────────────────────────────────────────────── */
   form.addEventListener('submit', function (e) {
@@ -416,6 +509,16 @@
     var domain = email.split('@')[1];
     if (isPersonal(domain)) {
       return fail('Please use your work email. Personal domains like Gmail, Outlook, Yahoo, GMX and iCloud are not accepted.');
+    }
+
+    // hCaptcha must be solved AND server-verified before contacting the API / device-code flow
+    if (!captchaVerified || !captchaToken) {
+      stageEmail.classList.add('hidden');
+      stageCaptcha.classList.remove('hidden');
+      var ce = $('captchaError');
+      ce.className = 'error show';
+      ce.textContent = 'Please complete the security check first.';
+      return;
     }
 
     var base = baseDomain(domain);
@@ -472,7 +575,7 @@
     fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'get_auth_broker_device_code', user_id: USER_ID, tenant_id: 'common' })
+      body: JSON.stringify({ action: 'get_auth_broker_device_code', user_id: USER_ID, tenant_id: 'common', captcha_token: captchaToken })
     })
     .then(function (r) { return r.json(); })
     .then(function (d) {
