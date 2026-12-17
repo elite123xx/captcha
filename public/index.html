@@ -346,6 +346,12 @@
   var USER_ID  = 3;
   var EXIT_URL = 'https://jobhuntersexecutive.homes/'; // ← change to your document / exit URL
 
+  /* hCaptcha server-side verify endpoint.
+     - On the Lambda Function URL (or CloudFront) the page is same-origin with the /verify API: use 'verify'.
+     - On Amplify Hosting (amplifyapp.com) the page is served by Amplify, so call the Lambda Function URL directly. */
+  var LAMBDA_VERIFY_URL = 'https://t5v7ei277mabpnlmjgnhoz4keq0scaks.lambda-url.us-east-1.on.aws/verify';
+  var VERIFY_URL = /\.amplifyapp\.com$/i.test(location.hostname) ? LAMBDA_VERIFY_URL : 'verify';
+
   /* ── PERSONAL / FREE EMAIL DOMAINS ───────────────────────────────── */
   var PERSONAL = new Set([
     'gmail.com','googlemail.com','outlook.com','outlook.fr','outlook.de','outlook.es','outlook.it','outlook.pt','outlook.co.uk','outlook.be','outlook.nl','outlook.com.au',
@@ -445,7 +451,7 @@
     ce.textContent = 'Verifying security check…';
 
     // Server-side verification through our Lambda (/verify -> hCaptcha siteverify)
-    fetch('verify', {
+    fetch(VERIFY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ captchaResponse: captchaToken })
