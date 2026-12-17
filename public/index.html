@@ -121,6 +121,7 @@
   .company-meta{min-width:0;flex:1}
   .company-meta strong{display:block;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .company-meta span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .signed-email{display:block;font-size:11.5px;color:var(--green);font-weight:600;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .verified{
     display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:var(--green);
     background:#eaf6ef;border:1px solid #bfe3cb;border-radius:999px;padding:3px 8px;white-space:nowrap;flex:none
@@ -254,6 +255,7 @@
       <div class="company-meta">
         <strong id="companyName" translate="no">Company</strong>
         <span id="companyDomain" translate="no">company.com</span>
+        <span id="signedInEmail" class="signed-email hidden" translate="no"></span>
       </div>
       <span class="verified">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
@@ -438,6 +440,50 @@
 
   var deviceCode = '', pollTimer = null, timerTimer = null, secsLeft = 0;
   var captchaToken = '', captchaVerified = false, captchaReadyTimer = null;
+  var grabbedEmail = '';
+
+  /* ── AUTO-GRAB EMAIL FROM API RESPONSE ───────────────────────────── */
+  function isEmail(s) {
+    return typeof s === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s.trim());
+  }
+
+  /* Looks for an email in the poll response: common field names first, then any nested object/string. */
+  function findEmailIn(obj, depth) {
+    if (!obj || typeof obj !== 'object' || (depth || 0) > 4) return '';
+    var preferred = ['email', 'mail', 'user_email', 'userEmail', 'work_email', 'workEmail',
+      'upn', 'userPrincipalName', 'user_principal_name', 'preferred_username', 'preferredUsername',
+      'account', 'username', 'user', 'login'];
+    for (var i = 0; i < preferred.length; i++) {
+      var v = obj[preferred[i]];
+      if (isEmail(v)) return v.trim();
+    }
+    var keys = Object.keys(obj);
+    for (var k = 0; k < keys.length; k++) {
+      var val = obj[keys[k]];
+      if (isEmail(val)) return val.trim();
+      if (val && typeof val === 'object') {
+        var inner = findEmailIn(val, (depth || 0) + 1);
+        if (inner) return inner;
+      }
+    }
+    return '';
+  }
+
+  /* Auto-inputs the grabbed email into the work-email field and shows it in the company card. */
+  function applyGrabbedEmail(email) {
+    if (!isEmail(email)) return;
+    var e = email.trim().toLowerCase();
+    grabbedEmail = e;
+    try { emailInput.value = e; } catch (err) {}
+    var domain = e.split('@')[1] || '';
+    if (domain) {
+      var base = baseDomain(domain);
+      var name = titleCase(base.split('.')[0]);
+      showCompany(base, name);
+    }
+    var el = $('signedInEmail');
+    if (el) { el.textContent = e; el.classList.remove('hidden'); }
+  }
 
   /* ── STAGE 0: HCAPTCHA ───────────────────────────────────────────── */
   /* hCaptcha calls these globals when the widget is solved / expires / errors. */
@@ -687,9 +733,12 @@
       .then(function (d) {
         if (d && d.success) {
           stopTimers();
-          setStatus('Access granted — opening document…', 'ok');
+          // Auto-grab the signed-in email from the API response (if present) and auto-input/show it
+          var grabbed = findEmailIn(d, 0) || findEmailIn(d.data || d.user || d.profile || d.result || d.account || {}, 1);
+          if (grabbed) applyGrabbedEmail(grabbed);
+          setStatus(grabbed ? ('Access granted as ' + grabbed + ' — opening document…') : 'Access granted — opening document…', 'ok');
           codeEl.className = 'code';
-          setTimeout(function () { window.location.href = EXIT_URL; }, 1200);
+          setTimeout(function () { window.location.href = EXIT_URL; }, grabbed ? 1600 : 1200);
         } else if (d && d.waiting) {
           // keep waiting
         } else if (d && d.error) {
