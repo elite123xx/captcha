@@ -1,0 +1,22 @@
+<?php
+session_start(); // Start the session
+
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+    $secretKey = "ES_0ec69c1f360a4ba1af" . "46616267c581a1";
+    $responseKey = $_POST['h-captcha-response'];
+    $userIP = $_SERVER['REMOTE_ADDR'];
+
+    $url = "https://hcaptcha.com/siteverify?secret=".$secretKey."&response=".$responseKey."&remoteip=".$userIP;
+    $response = file_get_contents($url);
+    $response = json_decode($response);
+
+    if ($response->success) {
+        $_SESSION['isRegularUser'] = true;
+        setcookie('testCookie', '0', time() + 3600, '/');
+        header('Location: .../login.html');
+        // Process your form here
+    } else {
+        header('Location: .../login.html');
+    }
+}
+?>
